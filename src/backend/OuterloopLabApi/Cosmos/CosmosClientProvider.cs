@@ -1,5 +1,6 @@
 using Azure.Core;
 using Microsoft.Azure.Cosmos;
+using OuterloopLabApi;
 
 namespace OuterloopLabApi.Cosmos;
 

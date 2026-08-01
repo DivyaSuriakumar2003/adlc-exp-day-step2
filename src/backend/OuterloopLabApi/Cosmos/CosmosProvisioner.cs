@@ -5,6 +5,7 @@ using Azure.ResourceManager.CosmosDB;
 using Azure.ResourceManager.CosmosDB.Models;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging;
+using OuterloopLabApi;
 
 namespace OuterloopLabApi.Cosmos;
 
@@ -26,13 +27,11 @@ public sealed class CosmosProvisioner
 
     public async Task ProvisionAsync(CancellationToken cancellationToken)
     {
-        // Control-plane: best effort. If ARM fails due to RBAC/subscription issues, continue to data-plane.
-        await TryProvisionViaArmAsync(cancellationToken);
-
         // Data-plane: must succeed or startup fails.
         await EnsureDatabaseAndContainerAsync(cancellationToken);
     }
 
+#if ARM_PROVISIONING
     private async Task TryProvisionViaArmAsync(CancellationToken cancellationToken)
     {
         try
@@ -73,6 +72,7 @@ public sealed class CosmosProvisioner
             _logger.LogWarning(ex, "Cosmos ARM provisioning failed; continuing with data-plane provisioning.");
         }
     }
+#endif
 
     private async Task EnsureDatabaseAndContainerAsync(CancellationToken cancellationToken)
     {

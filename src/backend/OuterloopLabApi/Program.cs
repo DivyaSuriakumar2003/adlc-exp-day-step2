@@ -1,7 +1,7 @@
 using System.Globalization;
-using Azure.Core;
 using Azure.Identity;
 using Microsoft.AspNetCore.Mvc;
+using OuterloopLabApi;
 using OuterloopLabApi.Cosmos;
 using OuterloopLabApi.Controllers;
 using OuterloopLabApi.Providers;
@@ -25,10 +25,10 @@ builder.Services.AddSingleton<OuterloopLabApiOptions>(sp =>
     return options;
 });
 
-builder.Services.AddSingleton<TokenCredential>(sp =>
+builder.Services.AddSingleton<Azure.Core.TokenCredential>(sp =>
 {
     var options = sp.GetRequiredService<OuterloopLabApiOptions>();
-    return new DefaultAzureCredential(new DefaultAzureCredentialOptions
+    return new Azure.Identity.DefaultAzureCredential(new Azure.Identity.DefaultAzureCredentialOptions
     {
         ManagedIdentityClientId = options.AzureManagedIdentityClientId
     });
