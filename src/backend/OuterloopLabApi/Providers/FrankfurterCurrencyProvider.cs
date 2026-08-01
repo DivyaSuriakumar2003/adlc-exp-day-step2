@@ -17,8 +17,8 @@ public sealed class FrankfurterCurrencyProvider : ICurrencyConversionProvider
 
     public async Task<ProviderRateResult> GetRateAsync(string fromCurrency, string toCurrency, CancellationToken cancellationToken)
     {
-        // Frankfurter v2: /v2/rate/{base}/{quote}
-        var requestUri = $"{_baseUrl}/v2/rate/{Uri.EscapeDataString(fromCurrency)}/{Uri.EscapeDataString(toCurrency)}";
+        var endpoint = $"/v2/rate/{Uri.EscapeDataString(fromCurrency)}/{Uri.EscapeDataString(toCurrency)}";
+        var requestUri = $"{_baseUrl}{endpoint}";
         var httpClient = _httpClientFactory.CreateClient();
 
         try
@@ -44,7 +44,11 @@ public sealed class FrankfurterCurrencyProvider : ICurrencyConversionProvider
             {
                 Rate = rate.Value,
                 ProviderDate = providerDate,
-                ProviderRawJson = rawJson
+                ProviderRawJson = rawJson,
+                ProviderName = "Frankfurter",
+                ProviderBaseUrl = _baseUrl,
+                ProviderEndpoint = endpoint,
+                ProviderResponseTimestamp = DateTime.UtcNow
             };
         }
         catch (CurrencyProviderUnavailableException)

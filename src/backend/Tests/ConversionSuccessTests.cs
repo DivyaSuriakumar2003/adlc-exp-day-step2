@@ -30,9 +30,49 @@ public sealed class ConversionSuccessTests
         Assert.Equal(0.92m, persisted.appliedRate);
         Assert.Equal(92.00m, persisted.convertedAmount);
         Assert.Equal("2026-07-31", persisted.providerDate);
+        Assert.Equal("Frankfurter", persisted.providerName);
+        Assert.Equal("https://api.frankfurter.dev", persisted.providerBaseUrl);
+        Assert.Equal("/v2/rate/USD/EUR", persisted.providerEndpoint);
+        Assert.NotEqual(default, persisted.providerResponseTimestamp);
 
         Assert.InRange(persisted.executedAtUtc, before, after);
         Assert.StartsWith("conv_", persisted.auditId, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task CreateConversion_GeneratesUniqueAuditIdsForRapidRequests()
+    {
+        var provider = new StubProvider(rate: 1.00m, providerDate: "2026-07-31", rawJson: "{\"rate\":1.0}");
+        var createdIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var repository = new StubRepository(record => createdIds.Add(record.auditId));
+
+        var service = new ConversionService(provider, repository);
+
+        for (var i = 0; i < 25; i++)
+        {
+            await service.CreateConversionAsync("USD", "EUR", 1.00m, CancellationToken.None);
+        }
+
+        Assert.Equal(25, createdIds.Count);
+    }
+
+    [Fact]
+    public async Task ListRecentConversions_ReturnsNewestEntriesFirst()
+    {
+        var repository = new StubRepository();
+        repository.Records = new[]
+        {
+            new ConversionAuditRecord { auditId = "older", executedAtUtc = DateTime.UtcNow.AddMinutes(-5) },
+            new ConversionAuditRecord { auditId = "newer", executedAtUtc = DateTime.UtcNow.AddMinutes(-1) }
+        };
+
+        var service = new ConversionService(new StubProvider(1.0m, "2026-07-31", "{\"rate\":1.0}"), repository);
+
+        var recent = await service.ListRecentConversionsAsync(10, CancellationToken.None);
+
+        Assert.Collection(recent,
+            record => Assert.Equal("newer", record.auditId),
+            record => Assert.Equal("older", record.auditId));
     }
 
     private sealed class StubProvider : ICurrencyConversionProvider
@@ -54,14 +94,23 @@ public sealed class ConversionSuccessTests
             {
                 Rate = _rate,
                 ProviderDate = _providerDate,
-                ProviderRawJson = _rawJson
+                ProviderRawJson = _rawJson,
+                ProviderName = "Frankfurter",
+                ProviderBaseUrl = "https://api.frankfurter.dev",
+                ProviderEndpoint = "/v2/rate/USD/EUR",
+                ProviderResponseTimestamp = DateTime.UtcNow
             });
         }
     }
 
     private sealed class StubRepository : IAuditRepository
     {
-        private readonly Action<ConversionAuditRecord> _onCreate;
+        private readonly Action<ConversionAuditRecord>? _onCreate;
+        public IReadOnlyList<ConversionAuditRecord> Records { get; set; } = Array.Empty<ConversionAuditRecord>();
+
+        public StubRepository()
+        {
+        }
 
         public StubRepository(Action<ConversionAuditRecord> onCreate)
         {
@@ -70,7 +119,7 @@ public sealed class ConversionSuccessTests
 
         public Task<string> CreateAsync(ConversionAuditRecord record, CancellationToken cancellationToken)
         {
-            _onCreate(record);
+            _onCreate?.Invoke(record);
             return Task.FromResult(record.auditId);
         }
 
@@ -78,6 +127,6 @@ public sealed class ConversionSuccessTests
             => Task.FromResult<ConversionAuditRecord?>(null);
 
         public Task<IReadOnlyList<ConversionAuditRecord>> ListRecentAsync(int limit, CancellationToken cancellationToken)
-            => Task.FromResult<IReadOnlyList<ConversionAuditRecord>>(Array.Empty<ConversionAuditRecord>());
+            => Task.FromResult(Records.OrderByDescending(record => record.executedAtUtc).Take(limit).ToList());
     }
 }

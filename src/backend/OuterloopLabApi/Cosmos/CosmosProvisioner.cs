@@ -2,7 +2,9 @@ using System.Threading;
 using Azure.Core;
 using Azure.ResourceManager;
 using Azure.ResourceManager.CosmosDB;
+using Azure.ResourceManager.CosmosDB.Models;
 using Microsoft.Azure.Cosmos;
+using Microsoft.Extensions.Logging;
 
 namespace OuterloopLabApi.Cosmos;
 
@@ -10,16 +12,16 @@ public sealed class CosmosProvisioner
 {
     private readonly OuterloopLabApiOptions _options;
     private readonly TokenCredential _tokenCredential;
-    private readonly CosmosClientProvider _cosmosClientProvider;
+    private readonly ILogger<CosmosProvisioner> _logger;
 
     public CosmosProvisioner(
         OuterloopLabApiOptions options,
         TokenCredential tokenCredential,
-        CosmosClientProvider cosmosClientProvider)
+        ILogger<CosmosProvisioner> logger)
     {
         _options = options;
         _tokenCredential = tokenCredential;
-        _cosmosClientProvider = cosmosClientProvider;
+        _logger = logger;
     }
 
     public async Task ProvisionAsync(CancellationToken cancellationToken)
@@ -49,77 +51,57 @@ public sealed class CosmosProvisioner
                 .GetCosmosDBAccounts()
                 .Get(_options.CosmosDbAccountName);
 
-            // CosmosDB management calls can differ slightly across SDK versions.
-            // We attempt create/update using dynamic to keep this robust; failures are swallowed.
-            dynamic accountDyn = account;
+            var sqlDatabases = account.GetCosmosDBSqlDatabases();
+            var databaseData = new CosmosDBSqlDatabaseData(new AzureLocation(_options.CosmosDbRegion));
+            await sqlDatabases.CreateOrUpdateAsync(WaitUntil.Completed, _options.CosmosDbDatabase, databaseData, cancellationToken);
 
-            // Attempt to create the SQL database.
-            try
+            var databaseResource = await sqlDatabases.GetAsync(_options.CosmosDbDatabase, cancellationToken);
+            var containers = databaseResource.Value.GetCosmosDBSqlContainers();
+            var containerData = new CosmosDBSqlContainerData
             {
-                var sqlDatabases = accountDyn.GetCosmosDBSqlDatabases();
-                dynamic dbData = Activator.CreateInstance(
-                    Type.GetType("Azure.ResourceManager.CosmosDB.Models.CosmosDBSqlDatabaseData, Azure.ResourceManager.CosmosDB", throwOnError: false) ?? typeof(object),
-                    new object[] { _options.CosmosDbDatabase });
+                Resource = new CosmosDBSqlContainerResourceInfo
+                {
+                    Id = _options.CosmosDbContainer,
+                    PartitionKey = new CosmosDBSqlContainerPartitionKey { Paths = { "/auditType" }, Kind = CosmosDBPartitionKind.Hash }
+                }
+            };
 
-                await sqlDatabases.CreateOrUpdateAsync(
-                    WaitUntil.Completed,
-                    _options.CosmosDbDatabase,
-                    dbData,
-                    cancellationToken);
-            }
-            catch
-            {
-                // best-effort only
-            }
-
-            // Attempt to create the SQL container.
-            try
-            {
-                var sqlDatabases = accountDyn.GetCosmosDBSqlDatabases();
-                var dbResource = await sqlDatabases.GetAsync(_options.CosmosDbDatabase, cancellationToken);
-                dynamic dbDyn = dbResource.Value;
-
-                var containers = dbDyn.GetCosmosDBSqlContainers();
-                dynamic containerData = Activator.CreateInstance(
-                    Type.GetType("Azure.ResourceManager.CosmosDB.Models.CosmosDBSqlContainerData, Azure.ResourceManager.CosmosDB", throwOnError: false) ?? typeof(object),
-                    new object[] { _options.CosmosDbContainer });
-
-                await containers.CreateOrUpdateAsync(
-                    WaitUntil.Completed,
-                    _options.CosmosDbContainer,
-                    containerData,
-                    cancellationToken);
-            }
-            catch
-            {
-                // best-effort only
-            }
+            await containers.CreateOrUpdateAsync(WaitUntil.Completed, _options.CosmosDbContainer, containerData, cancellationToken);
         }
-        catch
+        catch (Exception ex)
         {
-            // Best-effort: swallow all ARM provisioning failures.
+            _logger.LogWarning(ex, "Cosmos ARM provisioning failed; continuing with data-plane provisioning.");
         }
     }
 
     private async Task EnsureDatabaseAndContainerAsync(CancellationToken cancellationToken)
     {
-        // Use the Cosmos SDK's create-if-not-exists with token auth.
-        // CreateDatabaseIfNotExistsAsync and CreateContainerIfNotExistsAsync must be executed before startup.
-        // We create a CosmosClient inside this method is fine and keeps startup deterministic.
         var cosmosClient = new CosmosClient(_options.CosmosDbUri, _tokenCredential);
 
-        var dbResponse = await cosmosClient.CreateDatabaseIfNotExistsAsync(
-            _options.CosmosDbDatabase,
-            cancellationToken: cancellationToken);
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                var dbResponse = await cosmosClient.CreateDatabaseIfNotExistsAsync(
+                    _options.CosmosDbDatabase,
+                    cancellationToken: cancellationToken);
 
-        var containerProperties = new ContainerProperties(
-            _options.CosmosDbContainer,
-            "/auditType");
-        containerProperties.DefaultTimeToLive = -1;
+                var containerProperties = new ContainerProperties(
+                    _options.CosmosDbContainer,
+                    "/auditType");
+                containerProperties.DefaultTimeToLive = -1;
 
-        await dbResponse.Database.CreateContainerIfNotExistsAsync(
-            containerProperties,
-            throughput: 400,
-            cancellationToken: cancellationToken);
+                await dbResponse.Database.CreateContainerIfNotExistsAsync(
+                    containerProperties,
+                    throughput: 400,
+                    cancellationToken: cancellationToken);
+                return;
+            }
+            catch (Exception ex) when (attempt < 5)
+            {
+                _logger.LogWarning(ex, "Cosmos data-plane provisioning failed on attempt {Attempt}; retrying.", attempt);
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+            }
+        }
     }
 }

@@ -34,6 +34,10 @@ public sealed class ConversionService : IConversionService
             convertedAmount = convertedAmount,
             providerDate = rateResult.ProviderDate,
             providerRawJson = rateResult.ProviderRawJson,
+            providerName = rateResult.ProviderName,
+            providerBaseUrl = rateResult.ProviderBaseUrl,
+            providerEndpoint = rateResult.ProviderEndpoint,
+            providerResponseTimestamp = rateResult.ProviderResponseTimestamp,
             executedAtUtc = executedAtUtc
         };
 
@@ -54,6 +58,7 @@ public sealed class ConversionService : IConversionService
     private static string BuildAuditId(DateTime executedAtUtc, string fromCurrency, string toCurrency)
     {
         var ts = executedAtUtc.ToString("yyyyMMdd_HHmmssfff", CultureInfo.InvariantCulture).ToLowerInvariant();
-        return $"conv_{ts}_{fromCurrency.ToLowerInvariant()}_{toCurrency.ToLowerInvariant()}";
+        var suffix = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture)[..8];
+        return $"conv_{ts}_{fromCurrency.ToLowerInvariant()}_{toCurrency.ToLowerInvariant()}_{suffix}";
     }
 }

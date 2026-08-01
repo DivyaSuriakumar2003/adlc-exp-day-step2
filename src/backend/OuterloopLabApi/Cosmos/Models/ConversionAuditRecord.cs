@@ -19,6 +19,10 @@ public sealed class ConversionAuditRecord
 
     public string providerDate { get; set; } = string.Empty;
     public string providerRawJson { get; set; } = string.Empty;
+    public string providerName { get; set; } = string.Empty;
+    public string providerBaseUrl { get; set; } = string.Empty;
+    public string providerEndpoint { get; set; } = string.Empty;
+    public DateTime providerResponseTimestamp { get; set; }
 
     public DateTime executedAtUtc { get; set; }
 }
