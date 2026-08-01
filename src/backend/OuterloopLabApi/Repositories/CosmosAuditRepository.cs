@@ -1,4 +1,5 @@
 using Microsoft.Azure.Cosmos;
+using OuterloopLabApi.Cosmos;
 using OuterloopLabApi.Cosmos.Models;
 
 namespace OuterloopLabApi.Repositories;
